@@ -37,8 +37,10 @@
     <string name="palette_shades">Shades</string>
     <string name="color_roles">Color roles</string>
     <string name="search_colors">Search colors</string>
+    <string name="clear_search">Clear search</string>
     <string name="no_matching_colors">No matching colors</string>
     <string name="copy_color">Copy color</string>
+    <string name="color_copied">Copied</string>
     <string name="close">Close</string>
     <string name="saved_extras_summary">Tap a look to preview it. Use its menu to edit, update, reorder or export it. Wallpaper-based looks follow the wallpaper.</string>
     <string name="look_options">Options for %s</string>

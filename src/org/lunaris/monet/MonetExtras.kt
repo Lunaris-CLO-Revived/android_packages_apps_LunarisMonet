@@ -15,61 +15,127 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.systemui.monet.MonetSettings
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 @Composable
-fun MonetPreviewActions(enabled: Boolean, onApply: () -> Unit, onDiscard: () -> Unit) {
+fun MonetPreviewActions(
+    preview: PalettePreview?,
+    busy: Boolean,
+    onApply: () -> Unit,
+    onDiscard: () -> Unit,
+) {
+    val motion = MaterialTheme.motionScheme
+    val reduced = isReducedMotion()
     Surface(
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shadowElevation = 3.dp,
         modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(),
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                stringResource(R.string.preview_pending),
-                Modifier.padding(horizontal = 12.dp),
-                style = MaterialTheme.typography.labelLarge,
-            )
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                preview?.let { PaletteDisc(it, Modifier.size(26.dp)) }
+                Text(
+                    stringResource(R.string.preview_pending),
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onDiscard, enabled = enabled, modifier = Modifier.weight(1f)) {
+                TextButton(
+                    onClick = onDiscard,
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                ) {
                     Text(stringResource(R.string.discard))
                 }
                 Button(
                     onClick = onApply,
-                    enabled = enabled,
+                    enabled = !busy,
                     modifier = Modifier.weight(1f),
                     shapes = ButtonDefaults.shapes(),
                 ) {
-                    Icon(Icons.Default.Check, null, Modifier.size(18.dp))
+                    AnimatedContent(
+                        targetState = busy,
+                        transitionSpec = {
+                            if (reduced) fadeIn(snap()) togetherWith fadeOut(snap())
+                            else
+                                (fadeIn(motion.fastEffectsSpec()) +
+                                    scaleIn(motion.fastSpatialSpec(), initialScale = 0.7f)) togetherWith
+                                    (fadeOut(motion.fastEffectsSpec()) +
+                                        scaleOut(motion.fastSpatialSpec(), targetScale = 0.7f))
+                        },
+                        label = "apply busy",
+                    ) { isBusy ->
+                        if (isBusy) {
+                            CircularProgressIndicator(
+                                Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = LocalContentColor.current,
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
+                        }
+                    }
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.apply))
                 }
@@ -83,6 +149,8 @@ fun MonetExtras(
     snapshot: MonetSnapshot,
     enabled: Boolean,
     hasChanges: Boolean,
+    showPreview: Boolean,
+    pendingImport: MonetBackup?,
     viewModel: MonetViewModel,
     listState: LazyListState,
     bottomPadding: Dp,
@@ -91,13 +159,14 @@ fun MonetExtras(
 ) {
     val settings = snapshot.settings
     val night = isSystemInDarkTheme()
+    val motion = MaterialTheme.motionScheme
+    val reduced = isReducedMotion()
     var editDark by rememberSaveable { mutableStateOf(night) }
     var inspector by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var actionId by rememberSaveable { mutableStateOf<String?>(null) }
     var replace by rememberSaveable { mutableStateOf(false) }
     var exportId by rememberSaveable { mutableStateOf<String?>(null) }
-    val state by viewModel.state.collectAsStateWithLifecycle()
     val export =
         rememberLauncherForActivityResult(
             ActivityResultContracts.CreateDocument("application/json")
@@ -120,20 +189,15 @@ fun MonetExtras(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = bottomPadding),
+        contentPadding =
+            PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
         item("intro") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    stringResource(R.string.extras_title),
-                    style = MaterialTheme.typography.headlineLarge,
-                )
-                Text(
-                    stringResource(R.string.extras_summary),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            MonetIntro(
+                stringResource(R.string.extras_title),
+                stringResource(R.string.extras_summary),
+            )
         }
         item("quick_colors") {
             MonetGroup(
@@ -144,48 +208,17 @@ fun MonetExtras(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    listOf(
-                            0xff6750a4,
-                            0xff1976d2,
-                            0xff008577,
-                            0xff388e3c,
-                            0xffef6c00,
-                            0xffc62828,
-                            0xffad1457,
-                            0xff546e7a,
+                    QuickColors.forEach { color ->
+                        MonetColorSwatchButton(
+                            color = color,
+                            selected = settings.seedColor == color,
+                            contentDescription =
+                                stringResource(R.string.sampled_color, colorHex(color)),
+                            onClick = { viewModel.seed(color, secondary = false) },
+                            enabled = enabled,
+                            swatchSize = 32.dp,
                         )
-                        .forEach { value ->
-                            val color = value.toInt()
-                            FilledTonalIconToggleButton(
-                                checked = settings.seedColor == color,
-                                onCheckedChange = { viewModel.seed(color, secondary = false) },
-                                enabled = enabled,
-                                modifier = Modifier.size(52.dp),
-                                shapes = IconButtonDefaults.toggleableShapes(),
-                            ) {
-                                Surface(
-                                    color = Color(color),
-                                    shape = CircleShape,
-                                    modifier = Modifier.size(32.dp),
-                                ) {
-                                    if (settings.seedColor == color)
-                                        Icon(
-                                            Icons.Default.Check,
-                                            stringResource(R.string.sampled_color, colorHex(color)),
-                                            tint =
-                                                if (android.graphics.Color.luminance(color) > 0.4f)
-                                                    Color.Black
-                                                else Color.White,
-                                        )
-                                    else
-                                        Icon(
-                                            Icons.Default.Circle,
-                                            stringResource(R.string.sampled_color, colorHex(color)),
-                                            tint = Color(color),
-                                        )
-                                }
-                            }
-                        }
+                    }
                 }
                 FilledTonalButton(
                     onClick = viewModel::randomColor,
@@ -193,7 +226,7 @@ fun MonetExtras(
                     modifier = Modifier.fillMaxWidth(),
                     shapes = ButtonDefaults.shapes(),
                 ) {
-                    Icon(Icons.Default.Shuffle, null, Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Shuffle, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.surprise_color))
                 }
@@ -208,7 +241,7 @@ fun MonetExtras(
                     enabled,
                     viewModel::tertiary,
                 )
-                AnimatedVisibility(settings.tertiarySeed != null) {
+                MonetReveal(settings.tertiarySeed != null) {
                     ColorRow(
                         stringResource(R.string.tertiary_seed),
                         settings.tertiarySeed ?: 0xff6750a4.toInt(),
@@ -231,7 +264,7 @@ fun MonetExtras(
                 ) {
                     viewModel.setValue(MonetSettings.MODE_SATURATION, it)
                 }
-                AnimatedVisibility(settings.modeSaturation) {
+                MonetReveal(settings.modeSaturation) {
                     MonetModeToggle(editDark, { editDark = it }, enabled)
                 }
                 val keys =
@@ -277,7 +310,9 @@ fun MonetExtras(
                 }
             }
         }
-        item("preview") { MonetPreview(snapshot.light, snapshot.dark, night) }
+        if (showPreview) {
+            item("preview") { MonetPreview(snapshot.light, snapshot.dark, night) }
+        }
         item("inspector") {
             MonetGroup(
                 stringResource(R.string.palette_inspector),
@@ -289,30 +324,47 @@ fun MonetExtras(
                     modifier = Modifier.fillMaxWidth(),
                     shapes = ButtonDefaults.shapes(),
                 ) {
-                    Icon(Icons.Default.Palette, null, Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Palette, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.browse_palette))
                 }
             }
         }
         item("saved_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.padding(horizontal = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     stringResource(R.string.saved_presets),
+                    Modifier.semantics { heading() },
                     style = MaterialTheme.typography.titleLargeEmphasized,
                 )
                 Text(
                     stringResource(R.string.saved_extras_summary),
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (snapshot.saved.isEmpty()) Text(stringResource(R.string.presets_empty))
+                if (snapshot.saved.isEmpty())
+                    Text(
+                        stringResource(R.string.presets_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
             }
         }
         items(snapshot.saved, key = { "look_${it.id}" }) { look ->
             SavedLookCard(
-                look,
-                snapshot,
-                enabled,
+                look = look,
+                snapshot = snapshot,
+                enabled = enabled,
+                modifier =
+                    if (reduced) Modifier
+                    else
+                        Modifier.animateItem(
+                            fadeInSpec = motion.defaultEffectsSpec(),
+                            placementSpec = motion.defaultSpatialSpec(),
+                            fadeOutSpec = motion.fastEffectsSpec(),
+                        ),
                 onApply = { viewModel.restore(look) },
                 onEdit = { editingId = look.id },
                 onReplace = {
@@ -334,7 +386,7 @@ fun MonetExtras(
                 modifier = Modifier.fillMaxWidth(),
                 shapes = ButtonDefaults.shapes(),
             ) {
-                Icon(Icons.Default.BookmarkAdd, null, Modifier.size(20.dp))
+                Icon(Icons.Rounded.BookmarkAdd, null, Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.save_preset))
             }
@@ -344,11 +396,13 @@ fun MonetExtras(
                 stringResource(R.string.backup_title),
                 stringResource(R.string.backup_summary),
             ) {
-                if (hasChanges)
+                MonetReveal(hasChanges) {
                     Text(
                         stringResource(R.string.backup_preview_hint),
                         style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
                     )
+                }
                 FilledTonalButton(
                     onClick = { exportLook(null) },
                     enabled = enabled,
@@ -394,6 +448,10 @@ fun MonetExtras(
         ?.let { look ->
             AlertDialog(
                 onDismissRequest = { actionId = null },
+                icon =
+                    if (!replace) {
+                        { Icon(Icons.Rounded.DeleteOutline, null) }
+                    } else null,
                 title = {
                     Text(
                         stringResource(
@@ -411,7 +469,15 @@ fun MonetExtras(
                     )
                 },
                 confirmButton = {
-                    TextButton(
+                    Button(
+                        shapes = ButtonDefaults.shapes(),
+                        colors =
+                            if (replace) ButtonDefaults.buttonColors()
+                            else
+                                ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                ),
                         enabled = enabled,
                         onClick = {
                             actionId = null
@@ -428,13 +494,17 @@ fun MonetExtras(
                 },
             )
         }
-    state.pendingImport?.let { backup ->
+    pendingImport?.let { backup ->
         AlertDialog(
             onDismissRequest = viewModel::dismissImport,
             title = { Text(stringResource(R.string.import_backup)) },
             text = { Text(stringResource(R.string.import_summary, backup.looks.size)) },
             confirmButton = {
-                TextButton(onClick = viewModel::importBackup, enabled = enabled) {
+                Button(
+                    shapes = ButtonDefaults.shapes(),
+                    onClick = viewModel::importBackup,
+                    enabled = enabled,
+                ) {
                     Text(stringResource(R.string.import_action))
                 }
             },
@@ -449,20 +519,12 @@ fun MonetExtras(
 
 @Composable
 private fun MonetModeToggle(dark: Boolean, onSelect: (Boolean) -> Unit, enabled: Boolean = true) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        MonetFilterChip(
-            !dark,
-            { onSelect(false) },
-            { Text(stringResource(R.string.light)) },
-            enabled = enabled,
-        )
-        MonetFilterChip(
-            dark,
-            { onSelect(true) },
-            { Text(stringResource(R.string.dark)) },
-            enabled = enabled,
-        )
-    }
+    MonetSegmentedToggle(
+        options = listOf(stringResource(R.string.light), stringResource(R.string.dark)),
+        selectedIndex = if (dark) 1 else 0,
+        onSelect = { onSelect(it == 1) },
+        enabled = enabled,
+    )
 }
 
 @Composable
@@ -470,6 +532,7 @@ private fun SavedLookCard(
     look: SavedLook,
     snapshot: MonetSnapshot,
     enabled: Boolean,
+    modifier: Modifier = Modifier,
     onApply: () -> Unit,
     onEdit: () -> Unit,
     onReplace: () -> Unit,
@@ -478,6 +541,7 @@ private fun SavedLookCard(
     onMove: (Int) -> Unit,
 ) {
     val night = isSystemInDarkTheme()
+    val reduced = isReducedMotion()
     val preview by
         produceState<PalettePreview?>(
             null,
@@ -497,13 +561,32 @@ private fun SavedLookCard(
             MonetConfig.difference(JSONObject(snapshot.json), JSONObject(look.settings)).isEmpty()
         }
     var menu by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val corner by
+        animateDpAsState(
+            if (pressed) 18.dp else if (selected) 28.dp else 22.dp,
+            if (reduced) snap() else MaterialTheme.motionScheme.fastSpatialSpec(),
+            label = "saved look corner",
+        )
+    val container by
+        animateColorAsState(
+            if (selected) MaterialTheme.colorScheme.secondaryContainer
+            else MaterialTheme.colorScheme.surfaceContainer,
+            MaterialTheme.motionScheme.defaultEffectsSpec(),
+            label = "saved look container",
+        )
+    val selectedText = stringResource(R.string.selected)
     Surface(
         onClick = onApply,
         enabled = enabled,
-        shape = RoundedCornerShape(28.dp),
-        color =
-            if (selected) MaterialTheme.colorScheme.secondaryContainer
-            else MaterialTheme.colorScheme.surfaceContainer,
+        interactionSource = interaction,
+        modifier =
+            modifier
+                .monetPress(interaction, scaleDown = 0.98f)
+                .semantics { if (selected) stateDescription = selectedText },
+        shape = RoundedCornerShape(corner),
+        color = container,
     ) {
         Row(
             Modifier.fillMaxWidth().padding(16.dp),
@@ -514,7 +597,9 @@ private fun SavedLookCard(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     look.name,
-                    style = MaterialTheme.typography.titleMedium,
+                    style =
+                        if (selected) MaterialTheme.typography.titleMediumEmphasized
+                        else MaterialTheme.typography.titleMedium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -522,13 +607,18 @@ private fun SavedLookCard(
                     Text(
                         look.description,
                         style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
             }
             Box {
-                IconButton(onClick = { menu = true }, enabled = enabled) {
-                    Icon(Icons.Default.MoreVert, stringResource(R.string.look_options, look.name))
+                IconButton(
+                    shapes = IconButtonDefaults.shapes(),
+                    onClick = { menu = true },
+                    enabled = enabled,
+                ) {
+                    Icon(Icons.Rounded.MoreVert, stringResource(R.string.look_options, look.name))
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
@@ -599,17 +689,23 @@ private fun EditLookDialog(
                     { name = it.take(40) },
                     label = { Text(stringResource(R.string.preset_name)) },
                     singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
                 )
                 OutlinedTextField(
                     description,
                     { description = it.take(160) },
                     label = { Text(stringResource(R.string.description)) },
                     maxLines = 4,
+                    shape = RoundedCornerShape(16.dp),
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(name, description) }, enabled = name.isNotBlank()) {
+            Button(
+                shapes = ButtonDefaults.shapes(),
+                onClick = { onSave(name, description) },
+                enabled = name.isNotBlank(),
+            ) {
                 Text(stringResource(R.string.save))
             }
         },
@@ -622,11 +718,21 @@ private fun EditLookDialog(
 @Composable
 private fun MonetPaletteInspector(snapshot: MonetSnapshot, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val motion = MaterialTheme.motionScheme
+    val reduced = isReducedMotion()
     val night = isSystemInDarkTheme()
     var dark by rememberSaveable { mutableStateOf(night) }
     var shades by rememberSaveable { mutableStateOf(true) }
     var search by rememberSaveable { mutableStateOf("") }
     var failed by remember { mutableStateOf(false) }
+    var copiedName by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(copiedName) {
+        if (copiedName != null) {
+            delay(1500)
+            copiedName = null
+        }
+    }
     val entries by
         produceState<List<PaletteEntry>?>(
             null,
@@ -643,58 +749,96 @@ private fun MonetPaletteInspector(snapshot: MonetSnapshot, onDismiss: () -> Unit
             failed = result.isFailure
         }
     val filtered =
-        entries.orEmpty().filter {
-            it.shades == shades && it.name.replace('_', ' ').contains(search.trim(), true)
+        remember(entries, shades, search) {
+            val query = search.trim()
+            entries.orEmpty().filter {
+                it.shades == shades &&
+                    (query.isEmpty() || it.name.replace('_', ' ').contains(query, true))
+            }
         }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(32.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier =
                 Modifier.padding(16.dp).widthIn(max = 620.dp).fillMaxWidth().heightIn(max = 720.dp),
         ) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     stringResource(R.string.palette_inspector),
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.headlineSmallEmphasized,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Text(
                     stringResource(R.string.palette_copy_hint),
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 MonetModeToggle(dark, { dark = it })
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MonetFilterChip(
-                        shades,
-                        { shades = true },
-                        { Text(stringResource(R.string.palette_shades)) },
-                    )
-                    MonetFilterChip(
-                        !shades,
-                        { shades = false },
-                        { Text(stringResource(R.string.color_roles)) },
-                    )
-                }
+                MonetSegmentedToggle(
+                    options =
+                        listOf(
+                            stringResource(R.string.palette_shades),
+                            stringResource(R.string.color_roles),
+                        ),
+                    selectedIndex = if (shades) 0 else 1,
+                    onSelect = { shades = it == 0 },
+                )
                 OutlinedTextField(
                     search,
                     { search = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
                     label = { Text(stringResource(R.string.search_colors)) },
-                    leadingIcon = { Icon(Icons.Default.Search, null) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                    trailingIcon = {
+                        AnimatedVisibility(
+                            visible = search.isNotEmpty(),
+                            enter =
+                                if (reduced) fadeIn(snap())
+                                else
+                                    fadeIn(motion.fastEffectsSpec()) +
+                                        scaleIn(motion.fastSpatialSpec(), initialScale = 0.7f),
+                            exit =
+                                if (reduced) fadeOut(snap())
+                                else
+                                    fadeOut(motion.fastEffectsSpec()) +
+                                        scaleOut(motion.fastSpatialSpec(), targetScale = 0.7f),
+                        ) {
+                            IconButton(onClick = { search = "" }) {
+                                Icon(Icons.Rounded.Close, stringResource(R.string.clear_search))
+                            }
+                        }
+                    },
                 )
-                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (entries == null)
                         item {
                             if (failed) Text(stringResource(R.string.preview_failed))
-                            else LinearProgressIndicator(Modifier.fillMaxWidth())
+                            else
+                                Box(
+                                    Modifier.fillMaxWidth().height(120.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    LoadingIndicator(Modifier.size(48.dp))
+                                }
                         }
                     if (entries != null && filtered.isEmpty())
-                        item { Text(stringResource(R.string.no_matching_colors)) }
-                    items(filtered, key = { it.name }) { entry ->
+                        item {
+                            Text(
+                                stringResource(R.string.no_matching_colors),
+                                Modifier.padding(vertical = 12.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    itemsIndexed(filtered, key = { _, entry -> entry.name }) { index, entry ->
                         val color = if (dark) entry.dark else entry.light
+                        val animatedSwatch = animatedPaletteColor(color)
+                        val copied = copiedName == entry.name
                         Surface(
                             onClick = {
                                 context
@@ -702,8 +846,10 @@ private fun MonetPaletteInspector(snapshot: MonetSnapshot, onDismiss: () -> Unit
                                     ?.setPrimaryClip(
                                         ClipData.newPlainText(entry.name, "#${colorHex(color)}")
                                     )
+                                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                copiedName = entry.name
                             },
-                            shape = RoundedCornerShape(16.dp),
+                            shape = segmentedShape(index, filtered.size, outer = 20.dp, inner = 6.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
                         ) {
                             Row(
@@ -712,25 +858,63 @@ private fun MonetPaletteInspector(snapshot: MonetSnapshot, onDismiss: () -> Unit
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Surface(
-                                    color = Color(color),
+                                    color = animatedSwatch,
                                     shape = CircleShape,
+                                    border =
+                                        BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(
+                                                alpha = 0.5f
+                                            ),
+                                        ),
                                     modifier = Modifier.size(36.dp),
                                 ) {}
+                                val displayName = remember(entry.name) { entry.name.replace('_', ' ') }
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        entry.name.replace('_', ' '),
+                                        displayName,
                                         style = MaterialTheme.typography.labelLarge,
                                     )
                                     Text(
                                         "#${colorHex(color)}",
                                         style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                Icon(
-                                    Icons.Default.ContentCopy,
-                                    stringResource(R.string.copy_color),
-                                    Modifier.size(18.dp),
-                                )
+                                AnimatedContent(
+                                    targetState = copied,
+                                    transitionSpec = {
+                                        if (reduced) fadeIn(snap()) togetherWith fadeOut(snap())
+                                        else
+                                            (fadeIn(motion.fastEffectsSpec()) +
+                                                scaleIn(
+                                                    motion.fastSpatialSpec(),
+                                                    initialScale = 0.6f,
+                                                )) togetherWith
+                                                (fadeOut(motion.fastEffectsSpec()) +
+                                                    scaleOut(
+                                                        motion.fastSpatialSpec(),
+                                                        targetScale = 0.6f,
+                                                    ))
+                                    },
+                                    label = "copy status",
+                                ) { isCopied ->
+                                    if (isCopied) {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            stringResource(R.string.color_copied),
+                                            Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Rounded.ContentCopy,
+                                            stringResource(R.string.copy_color),
+                                            Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -742,5 +926,17 @@ private fun MonetPaletteInspector(snapshot: MonetSnapshot, onDismiss: () -> Unit
         }
     }
 }
+
+private val QuickColors =
+    intArrayOf(
+        0xff6750a4.toInt(),
+        0xff1976d2.toInt(),
+        0xff008577.toInt(),
+        0xff388e3c.toInt(),
+        0xffef6c00.toInt(),
+        0xffc62828.toInt(),
+        0xffad1457.toInt(),
+        0xff546e7a.toInt(),
+    )
 
 private fun colorHex(color: Int): String = String.format(Locale.ROOT, "%06X", color and 0xffffff)

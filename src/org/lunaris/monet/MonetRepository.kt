@@ -32,7 +32,9 @@ data class PalettePreview(
     val primaryContainer: Int,
     val onPrimaryContainer: Int,
     val secondaryContainer: Int,
+    val onSecondaryContainer: Int,
     val tertiaryContainer: Int,
+    val onTertiaryContainer: Int,
     val outline: Int,
 ) {
     val textContrast: Double
@@ -417,7 +419,9 @@ class MonetRepository(private val context: Context) {
                 scheme.getArgb(colors.primaryContainer()),
                 scheme.getArgb(colors.onPrimaryContainer()),
                 scheme.getArgb(colors.secondaryContainer()),
+                scheme.getArgb(colors.onSecondaryContainer()),
                 scheme.getArgb(colors.tertiaryContainer()),
+                scheme.getArgb(colors.onTertiaryContainer()),
                 scheme.getArgb(colors.outline()),
             )
         }

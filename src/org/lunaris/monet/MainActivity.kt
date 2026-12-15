@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package org.lunaris.monet
 
 import android.os.Bundle
@@ -11,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import com.android.axion.compose.preferences.ExpressiveShapes
 import com.android.axion.compose.theme.AxionTheme
 
@@ -21,7 +24,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            AxionTheme { MaterialTheme(shapes = ExpressiveShapes) { MonetScreen(viewModel) } }
+            AxionTheme {
+                MaterialTheme(
+                    motionScheme = MotionScheme.expressive(),
+                    shapes = ExpressiveShapes,
+                ) {
+                    MonetScreen(viewModel)
+                }
+            }
         }
     }
 }

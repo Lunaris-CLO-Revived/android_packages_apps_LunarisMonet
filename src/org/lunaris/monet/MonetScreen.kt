@@ -14,7 +14,9 @@ import android.content.theming.ThemeStyle
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -24,16 +26,18 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.BookmarkAdd
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,6 +45,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -70,15 +75,48 @@ fun MonetScreen(viewModel: MonetViewModel) {
     var reset by rememberSaveable { mutableStateOf(false) }
     var save by rememberSaveable { mutableStateOf(false) }
     var picker by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleteLookId by rememberSaveable { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val message = state.message?.let { stringResource(it) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val motion = MaterialTheme.motionScheme
+    val reduced = isReducedMotion()
+    val night = isSystemInDarkTheme()
     val homeList = rememberLazyListState()
     val advancedList = rememberLazyListState()
     val extrasList = rememberLazyListState()
     val tabState = rememberSaveableStateHolder()
     val layoutDirection = LocalLayoutDirection.current
+    val activeList =
+        when (tab) {
+            1 -> advancedList
+            2 -> extrasList
+            else -> homeList
+        }
+    val scrolled by remember(activeList) { derivedStateOf { activeList.canScrollBackward } }
+    val topBarColor by
+        animateColorAsState(
+            if (scrolled) MaterialTheme.colorScheme.surfaceContainerLow
+            else MaterialTheme.colorScheme.surface,
+            motion.fastEffectsSpec(),
+            label = "top bar container",
+        )
+    val livePreview = state.snapshot?.let { if (night) it.dark else it.light }
+    val badgeBg by
+        animateColorAsState(
+            if (state.hasChanges && livePreview != null) Color(livePreview.primaryContainer)
+            else MaterialTheme.colorScheme.primaryContainer,
+            motion.defaultEffectsSpec(),
+            label = "app badge bg",
+        )
+    val badgeFg by
+        animateColorAsState(
+            if (state.hasChanges && livePreview != null) Color(livePreview.onPrimaryContainer)
+            else MaterialTheme.colorScheme.onPrimaryContainer,
+            motion.defaultEffectsSpec(),
+            label = "app badge fg",
+        )
+    val surfaceColor = MaterialTheme.colorScheme.surface
     BackHandler(tab != 0) { tab = 0 }
     BackHandler(tab == 0 && state.hasChanges && picker == null) { leavePreview = true }
     LaunchedEffect(message) {
@@ -95,140 +133,242 @@ fun MonetScreen(viewModel: MonetViewModel) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = surfaceColor,
         snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = {
-            if (!WindowInsets.isImeVisible) {
-                Column(
+        topBar = {
+            Surface(color = topBarColor) {
+                BoxWithConstraints(
                     Modifier.fillMaxWidth()
                         .windowInsetsPadding(
-                            WindowInsets.navigationBars.union(WindowInsets.displayCutout)
-                                .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                            WindowInsets.statusBars
+                                .union(WindowInsets.displayCutout)
+                                .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                         )
-                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    AnimatedVisibility(state.hasChanges) {
-                        MonetPreviewActions(!state.busy, viewModel::apply, viewModel::discard)
+                    val wideBar = maxWidth >= 840.dp
+                    Row(
+                        Modifier.widthIn(max = if (wideBar) 1200.dp else 840.dp)
+                            .fillMaxWidth()
+                            .align(Alignment.Center)
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.size(38.dp)
+                                .clip(MaterialShapes.Cookie9Sided.toShape())
+                                .background(badgeBg),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Palette,
+                                null,
+                                Modifier.size(20.dp),
+                                tint = badgeFg,
+                            )
+                        }
+                        Text(
+                            stringResource(R.string.app_name),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleLargeEmphasized,
+                        )
+                        IconButton(
+                            shapes = IconButtonDefaults.shapes(),
+                            onClick = { save = true },
+                            enabled = state.snapshot != null && !state.busy,
+                        ) {
+                            Icon(Icons.Rounded.BookmarkAdd, stringResource(R.string.save_preset))
+                        }
+                        FilledTonalIconButton(
+                            shapes = IconButtonDefaults.shapes(),
+                            onClick = { reset = true },
+                            enabled = state.snapshot != null && !state.busy,
+                        ) {
+                            Icon(Icons.Rounded.RestartAlt, stringResource(R.string.reset))
+                        }
                     }
-                    MonetToolbar(tab, onSelect = { tab = it })
+                }
+            }
+        },
+        bottomBar = {
+            if (!WindowInsets.isImeVisible) {
+                Box(
+                    Modifier.fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    surfaceColor.copy(alpha = 0f),
+                                    surfaceColor.copy(alpha = 0.88f),
+                                    surfaceColor,
+                                )
+                            )
+                        )
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .windowInsetsPadding(
+                                WindowInsets.navigationBars
+                                    .union(WindowInsets.displayCutout)
+                                    .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                            )
+                            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        AnimatedVisibility(
+                            visible = state.hasChanges,
+                            enter =
+                                if (reduced) fadeIn(snap())
+                                else
+                                    fadeIn(motion.defaultEffectsSpec()) +
+                                        slideInVertically(motion.defaultSpatialSpec()) { it / 2 } +
+                                        expandVertically(motion.defaultSpatialSpec()),
+                            exit =
+                                if (reduced) fadeOut(snap())
+                                else
+                                    fadeOut(motion.fastEffectsSpec()) +
+                                        slideOutVertically(motion.fastSpatialSpec()) { it / 2 } +
+                                        shrinkVertically(motion.fastSpatialSpec()),
+                        ) {
+                            MonetPreviewActions(
+                                preview = livePreview,
+                                busy = state.busy,
+                                onApply = viewModel::apply,
+                                onDiscard = viewModel::discard,
+                            )
+                        }
+                        MonetToolbar(tab, onSelect = { tab = it })
+                    }
                 }
             }
         },
     ) { padding ->
-        // Keep the lists behind the floating toolbar; reserve its height at their scroll ends.
-        val contentPadding = PaddingValues(
-            start = padding.calculateStartPadding(layoutDirection),
-            top = padding.calculateTopPadding(),
-            end = padding.calculateEndPadding(layoutDirection),
-        )
+        val contentPadding =
+            PaddingValues(
+                start = padding.calculateStartPadding(layoutDirection),
+                top = padding.calculateTopPadding(),
+                end = padding.calculateEndPadding(layoutDirection),
+            )
         val bottomPadding = padding.calculateBottomPadding() + 24.dp
-        Box(Modifier.fillMaxSize().padding(contentPadding).consumeWindowInsets(padding)) {
-            Column(Modifier.widthIn(max = 840.dp).fillMaxSize().align(Alignment.TopCenter)) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier.size(36.dp)
-                            .clip(MaterialShapes.Cookie9Sided.toShape())
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Default.Palette,
-                            null,
-                            Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                    }
-                    Text(
-                        stringResource(R.string.app_name),
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleLargeEmphasized,
-                    )
-                    IconButton(
-                        shapes = IconButtonDefaults.shapes(),
-                        onClick = { save = true },
-                        enabled = state.snapshot != null && !state.busy,
-                    ) {
-                        Icon(Icons.Default.BookmarkAdd, stringResource(R.string.save_preset))
-                    }
-                    FilledTonalIconButton(
-                        shapes = IconButtonDefaults.shapes(),
-                        onClick = { reset = true },
-                        enabled = state.snapshot != null && !state.busy,
-                    ) {
-                        Icon(Icons.Default.RestartAlt, stringResource(R.string.reset))
-                    }
-                }
+        BoxWithConstraints(
+            Modifier.fillMaxSize().padding(contentPadding).consumeWindowInsets(padding)
+        ) {
+            val wideLayout = maxWidth >= 840.dp
+            Column(
+                Modifier.widthIn(max = if (wideLayout) 1200.dp else 840.dp)
+                    .fillMaxSize()
+                    .align(Alignment.TopCenter)
+            ) {
                 val snapshot = state.snapshot
                 if (snapshot == null) {
                     Column(
                         Modifier.fillMaxSize().padding(32.dp),
-                        verticalArrangement = Arrangement.Center,
+                        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         if (!state.loadFailed) {
                             LoadingIndicator(Modifier.size(56.dp))
-                            Text(stringResource(R.string.loading))
+                            Text(
+                                stringResource(R.string.loading),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         } else {
-                            Text(stringResource(R.string.load_failed))
-                            Button(onClick = viewModel::refresh) {
+                            Text(
+                                stringResource(R.string.load_failed),
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Button(
+                                shapes = ButtonDefaults.shapes(),
+                                onClick = viewModel::refresh,
+                            ) {
                                 Text(stringResource(R.string.retry))
                             }
                         }
                     }
                 } else {
-                    AnimatedContent(
-                        targetState = tab,
-                        transitionSpec = {
-                            val direction = if (targetState > initialState) 1 else -1
-                            (fadeIn(motion.defaultEffectsSpec()) +
-                                slideInHorizontally(motion.defaultSpatialSpec()) {
-                                    direction * it / 8
-                                }) togetherWith
-                                (fadeOut(motion.fastEffectsSpec()) +
-                                    slideOutHorizontally(motion.fastSpatialSpec()) {
-                                        -direction * it / 8
-                                    })
-                        },
-                        label = "Monet section",
-                    ) { selectedTab ->
-                        tabState.SaveableStateProvider(selectedTab) {
-                            if (selectedTab == 2)
-                                MonetExtras(
-                                    snapshot,
-                                    !state.busy,
-                                    state.hasChanges,
-                                    viewModel,
-                                    extrasList,
-                                    bottomPadding = bottomPadding,
-                                    onColor = { picker = "tertiary" },
-                                    onSave = { save = true },
-                                )
-                            else if (selectedTab == 1)
-                                MonetAdvanced(
-                                    snapshot,
-                                    !state.busy,
-                                    viewModel,
-                                    listState = advancedList,
-                                    bottomPadding = bottomPadding,
-                                    onColor = { picker = "secondary" },
-                                )
-                            else
-                                MonetHome(
-                                    snapshot,
-                                    !state.busy,
-                                    viewModel,
-                                    listState = homeList,
-                                    bottomPadding = bottomPadding,
-                                    onColor = { picker = "primary" },
-                                    onSave = { save = true },
-                                )
+                    val tabContent: @Composable (Modifier) -> Unit = { paneModifier ->
+                        AnimatedContent(
+                            targetState = tab,
+                            modifier = paneModifier,
+                            transitionSpec = {
+                                if (reduced) {
+                                    fadeIn(snap()) togetherWith fadeOut(snap())
+                                } else {
+                                    val direction = if (targetState > initialState) 1 else -1
+                                    (fadeIn(motion.defaultEffectsSpec()) +
+                                        slideInHorizontally(motion.defaultSpatialSpec()) {
+                                            direction * it / 8
+                                        }) togetherWith
+                                        (fadeOut(motion.fastEffectsSpec()) +
+                                            slideOutHorizontally(motion.fastSpatialSpec()) {
+                                                -direction * it / 8
+                                            })
+                                }
+                            },
+                            label = "Monet section",
+                        ) { selectedTab ->
+                            tabState.SaveableStateProvider(selectedTab) {
+                                if (selectedTab == 2)
+                                    MonetExtras(
+                                        snapshot = snapshot,
+                                        enabled = !state.busy,
+                                        hasChanges = state.hasChanges,
+                                        showPreview = !wideLayout,
+                                        pendingImport = state.pendingImport,
+                                        viewModel = viewModel,
+                                        listState = extrasList,
+                                        bottomPadding = bottomPadding,
+                                        onColor = { picker = "tertiary" },
+                                        onSave = { save = true },
+                                    )
+                                else if (selectedTab == 1)
+                                    MonetAdvanced(
+                                        snapshot = snapshot,
+                                        enabled = !state.busy,
+                                        showPreview = !wideLayout,
+                                        viewModel = viewModel,
+                                        listState = advancedList,
+                                        bottomPadding = bottomPadding,
+                                        onColor = { picker = "secondary" },
+                                    )
+                                else
+                                    MonetHome(
+                                        snapshot = snapshot,
+                                        enabled = !state.busy,
+                                        showPreview = !wideLayout,
+                                        viewModel = viewModel,
+                                        listState = homeList,
+                                        bottomPadding = bottomPadding,
+                                        onColor = { picker = "primary" },
+                                        onSave = { save = true },
+                                        onDeleteLook = { deleteLookId = it },
+                                    )
+                            }
                         }
+                    }
+                    if (wideLayout) {
+                        Row(
+                            Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            tabContent(Modifier.weight(1.15f).fillMaxHeight())
+                            Column(
+                                Modifier.weight(0.85f)
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(
+                                        top = 12.dp,
+                                        end = 16.dp,
+                                        bottom = bottomPadding,
+                                    )
+                            ) {
+                                MonetPreview(snapshot.light, snapshot.dark, night)
+                            }
+                        }
+                    } else {
+                        tabContent(Modifier.fillMaxSize())
                     }
                 }
             }
@@ -240,11 +380,17 @@ fun MonetScreen(viewModel: MonetViewModel) {
             title = { Text(stringResource(R.string.discard_title)) },
             text = { Text(stringResource(R.string.discard_summary)) },
             confirmButton = {
-                TextButton(
+                Button(
+                    shapes = ButtonDefaults.shapes(),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        ),
                     onClick = {
                         leavePreview = false
                         viewModel.discard()
-                    }
+                    },
                 ) {
                     Text(stringResource(R.string.discard))
                 }
@@ -258,15 +404,21 @@ fun MonetScreen(viewModel: MonetViewModel) {
     if (reset)
         AlertDialog(
             onDismissRequest = { reset = false },
-            icon = { Icon(Icons.Default.RestartAlt, null) },
+            icon = { Icon(Icons.Rounded.RestartAlt, null) },
             title = { Text(stringResource(R.string.reset_title)) },
             text = { Text(stringResource(R.string.reset_message)) },
             confirmButton = {
-                TextButton(
+                Button(
+                    shapes = ButtonDefaults.shapes(),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        ),
                     onClick = {
                         reset = false
                         viewModel.reset()
-                    }
+                    },
                 ) {
                     Text(stringResource(R.string.reset))
                 }
@@ -275,6 +427,38 @@ fun MonetScreen(viewModel: MonetViewModel) {
                 TextButton(onClick = { reset = false }) { Text(stringResource(R.string.cancel)) }
             },
         )
+    state.snapshot?.saved
+        ?.find { it.id == deleteLookId }
+        ?.let { look ->
+            AlertDialog(
+                onDismissRequest = { deleteLookId = null },
+                icon = { Icon(Icons.Rounded.DeleteOutline, null) },
+                title = { Text(stringResource(R.string.delete_preset, look.name)) },
+                text = { Text(stringResource(R.string.delete_look_summary)) },
+                confirmButton = {
+                    Button(
+                        shapes = ButtonDefaults.shapes(),
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
+                        enabled = !state.busy,
+                        onClick = {
+                            deleteLookId = null
+                            viewModel.delete(look.id)
+                        },
+                    ) {
+                        Text(stringResource(R.string.delete))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deleteLookId = null }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                },
+            )
+        }
     if (save)
         SaveLookDialog(state.snapshot?.saved?.size ?: 0, onDismiss = { save = false }) { name ->
             save = false
@@ -301,19 +485,19 @@ fun MonetScreen(viewModel: MonetViewModel) {
 }
 
 @Composable
-private fun MonetIntro(advanced: Boolean) {
+internal fun MonetIntro(title: String, summary: String) {
     Column(
         Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            stringResource(if (advanced) R.string.advanced_title else R.string.hero_title),
+            title,
             style = MaterialTheme.typography.displayMediumEmphasized,
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.semantics { heading() },
         )
         Text(
-            stringResource(if (advanced) R.string.advanced_summary else R.string.hero_summary),
+            summary,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -324,29 +508,40 @@ private fun MonetIntro(advanced: Boolean) {
 private fun MonetHome(
     snapshot: MonetSnapshot,
     enabled: Boolean,
+    showPreview: Boolean,
     viewModel: MonetViewModel,
     listState: LazyListState,
     bottomPadding: Dp,
     onColor: () -> Unit,
     onSave: () -> Unit,
+    onDeleteLook: (String) -> Unit,
 ) {
     val settings = snapshot.settings
     val night = isSystemInDarkTheme()
+    val reduced = isReducedMotion()
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = bottomPadding),
+        contentPadding =
+            PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        item("intro") { MonetIntro(false) }
+        item("intro") {
+            MonetIntro(
+                stringResource(R.string.hero_title),
+                stringResource(R.string.hero_summary),
+            )
+        }
         item("wallpaper") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     stringResource(R.string.wallpaper_palettes),
+                    Modifier.padding(horizontal = 4.dp).semantics { heading() },
                     style = MaterialTheme.typography.titleLargeEmphasized,
                 )
                 Text(
                     stringResource(R.string.wallpaper_palettes_summary),
+                    Modifier.padding(horizontal = 4.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -381,7 +576,8 @@ private fun MonetHome(
                             val corner by
                                 animateDpAsState(
                                     if (pressed) 18.dp else if (selected) 32.dp else 24.dp,
-                                    MaterialTheme.motionScheme.fastSpatialSpec(),
+                                    if (reduced) snap()
+                                    else MaterialTheme.motionScheme.fastSpatialSpec(),
                                     label = "palette corner",
                                 )
                             val container by
@@ -447,27 +643,29 @@ private fun MonetHome(
                     enabled,
                     viewModel::useWallpaper,
                 )
-                AnimatedVisibility(settings.source != MonetSettings.PRESET) {
-                    Column {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MonetFilterChip(
-                                selected = settings.source == MonetSettings.HOME,
-                                onClick = { viewModel.source(MonetSettings.HOME) },
-                                enabled = enabled,
-                                label = { Text(stringResource(R.string.home_wallpaper)) },
-                            )
-                            MonetFilterChip(
-                                selected = settings.source == MonetSettings.LOCK,
-                                onClick = { viewModel.source(MonetSettings.LOCK) },
-                                enabled = enabled,
-                                label = { Text(stringResource(R.string.lock_wallpaper)) },
-                            )
-                        }
-                        if (snapshot.lockFallback)
+                MonetReveal(settings.source != MonetSettings.PRESET) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MonetSegmentedToggle(
+                            options =
+                                listOf(
+                                    stringResource(R.string.home_wallpaper),
+                                    stringResource(R.string.lock_wallpaper),
+                                ),
+                            selectedIndex = if (settings.source == MonetSettings.LOCK) 1 else 0,
+                            onSelect = {
+                                viewModel.source(
+                                    if (it == 1) MonetSettings.LOCK else MonetSettings.HOME
+                                )
+                            },
+                            enabled = enabled,
+                        )
+                        MonetReveal(snapshot.lockFallback) {
                             Text(
                                 stringResource(R.string.lock_wallpaper_fallback),
                                 style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
                     }
                 }
                 ColorRow(stringResource(R.string.custom_color), snapshot.seed, enabled, onColor)
@@ -476,12 +674,13 @@ private fun MonetHome(
                     stringResource(R.string.theme_style),
                     style = MaterialTheme.typography.titleMedium,
                 )
-                if (settings.fidelity)
+                MonetReveal(settings.fidelity) {
                     Text(
                         stringResource(R.string.fidelity_style),
                         color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.labelLarge,
                     )
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     styles.forEach { style ->
                         MonetFilterChip(
@@ -514,16 +713,23 @@ private fun MonetHome(
                 }
             }
         }
-        item("preview") { MonetPreview(snapshot.light, snapshot.dark, night) }
+        if (showPreview) {
+            item("preview") { MonetPreview(snapshot.light, snapshot.dark, night) }
+        }
         item("saved") {
             MonetGroup(stringResource(R.string.saved_presets)) {
                 if (snapshot.saved.isEmpty())
                     Text(
                         stringResource(R.string.presets_empty),
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 snapshot.saved.forEach { look ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         FilledTonalButton(
                             shapes = ButtonDefaults.shapes(),
                             onClick = { viewModel.restore(look) },
@@ -532,9 +738,13 @@ private fun MonetHome(
                         ) {
                             Text(look.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
-                        IconButton(onClick = { viewModel.delete(look.id) }, enabled = enabled) {
+                        IconButton(
+                            shapes = IconButtonDefaults.shapes(),
+                            onClick = { onDeleteLook(look.id) },
+                            enabled = enabled,
+                        ) {
                             Icon(
-                                Icons.Default.DeleteOutline,
+                                Icons.Rounded.DeleteOutline,
                                 stringResource(R.string.delete_preset, look.name),
                             )
                         }
@@ -543,10 +753,10 @@ private fun MonetHome(
                 OutlinedButton(
                     shapes = ButtonDefaults.shapes(),
                     onClick = onSave,
-                    enabled = enabled,
+                    enabled = enabled && snapshot.saved.size < 20,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Default.Add, null, Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Add, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.save_preset))
                 }
@@ -566,6 +776,7 @@ private fun MonetHome(
 private fun MonetAdvanced(
     snapshot: MonetSnapshot,
     enabled: Boolean,
+    showPreview: Boolean,
     viewModel: MonetViewModel,
     listState: LazyListState,
     bottomPadding: Dp,
@@ -573,13 +784,20 @@ private fun MonetAdvanced(
 ) {
     val settings = snapshot.settings
     val night = isSystemInDarkTheme()
+    val reduced = isReducedMotion()
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = bottomPadding),
+        contentPadding =
+            PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        item("intro") { MonetIntro(true) }
+        item("intro") {
+            MonetIntro(
+                stringResource(R.string.advanced_title),
+                stringResource(R.string.advanced_summary),
+            )
+        }
         item("secondary") {
             MonetGroup(stringResource(R.string.secondary_color)) {
                 MonetSwitch(
@@ -589,7 +807,7 @@ private fun MonetAdvanced(
                     enabled,
                     viewModel::secondary,
                 )
-                AnimatedVisibility(settings.secondarySeed != null) {
+                MonetReveal(settings.secondarySeed != null) {
                     ColorRow(
                         stringResource(R.string.secondary_color),
                         settings.secondarySeed ?: 0xffff5500.toInt(),
@@ -600,50 +818,69 @@ private fun MonetAdvanced(
             }
         }
         item("palettes") {
-            MonetGroup(
-                stringResource(R.string.palette_chroma),
-                stringResource(R.string.palette_chroma_summary),
-            ) {
-                val names =
-                    listOf(
-                        R.string.primary_chroma,
-                        R.string.secondary_chroma,
-                        R.string.tertiary_chroma,
-                        R.string.neutral_chroma,
-                        R.string.neutral_variant_chroma,
-                    )
-                names.forEachIndexed { index, name ->
-                    val inherited = settings.paletteChromaOverride(index) == null
-                    val key = MonetSettings.PALETTE_CHROMA[index]
-                    Column {
-                        Text(
-                            stringResource(name),
-                            style = MaterialTheme.typography.titleMediumEmphasized,
-                        )
-                        MonetSwitch(
-                            stringResource(R.string.inherit_global),
-                            checked = inherited,
-                            enabled = enabled,
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    stringResource(R.string.palette_chroma),
+                    Modifier.padding(horizontal = 4.dp).semantics { heading() },
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                )
+                Text(
+                    stringResource(R.string.palette_chroma_summary),
+                    Modifier.padding(horizontal = 4.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    PaletteChromaNames.forEachIndexed { index, name ->
+                        val inherited = settings.paletteChromaOverride(index) == null
+                        val key = MonetSettings.PALETTE_CHROMA[index]
+                        Surface(
+                            shape =
+                                segmentedShape(
+                                    index,
+                                    PaletteChromaNames.size,
+                                    outer = 28.dp,
+                                    inner = 6.dp,
+                                ),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
                         ) {
-                            viewModel.setValue(
-                                key,
-                                if (it) null else settings.paletteChroma(index).toInt(),
-                            )
-                        }
-                        AnimatedVisibility(!inherited) {
-                            MonetSlider(
-                                stringResource(name),
-                                settings.paletteChroma(index).toInt(),
-                                0..100,
-                                enabled,
-                                onPreview = { viewModel.previewValue(key, it) },
+                            Column(
+                                Modifier.fillMaxWidth()
+                                    .animateContentSize(
+                                        if (reduced) snap()
+                                        else MaterialTheme.motionScheme.defaultSpatialSpec()
+                                    )
+                                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                viewModel.setValue(key, it)
+                                Text(
+                                    stringResource(name),
+                                    style = MaterialTheme.typography.titleMediumEmphasized,
+                                )
+                                MonetSwitch(
+                                    stringResource(R.string.inherit_global),
+                                    checked = inherited,
+                                    enabled = enabled,
+                                ) {
+                                    viewModel.setValue(
+                                        key,
+                                        if (it) null else settings.paletteChroma(index).toInt(),
+                                    )
+                                }
+                                MonetReveal(!inherited) {
+                                    MonetSlider(
+                                        stringResource(name),
+                                        settings.paletteChroma(index).toInt(),
+                                        0..100,
+                                        enabled,
+                                        onPreview = { viewModel.previewValue(key, it) },
+                                    ) {
+                                        viewModel.setValue(key, it)
+                                    }
+                                }
                             }
                         }
                     }
-                    if (index != names.lastIndex)
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         }
@@ -700,7 +937,7 @@ private fun MonetAdvanced(
                         if (it) null else snapshot.systemContrast,
                     )
                 }
-                AnimatedVisibility(settings.contrast != null) {
+                MonetReveal(settings.contrast != null) {
                     MonetSlider(
                         stringResource(R.string.custom_contrast),
                         ((settings.contrast ?: snapshot.systemContrast) * 100).toInt(),
@@ -713,12 +950,15 @@ private fun MonetAdvanced(
                 }
             }
         }
-        item("preview") { MonetPreview(snapshot.light, snapshot.dark, night) }
+        if (showPreview) {
+            item("preview") { MonetPreview(snapshot.light, snapshot.dark, night) }
+        }
     }
 }
 
 @Composable
 internal fun ColorRow(title: String, color: Int, enabled: Boolean, onClick: () -> Unit) {
+    val swatch = animatedPaletteColor(color or 0xff000000.toInt())
     OutlinedButton(
         shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(20.dp)),
         onClick = onClick,
@@ -726,7 +966,12 @@ internal fun ColorRow(title: String, color: Int, enabled: Boolean, onClick: () -
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(16.dp),
     ) {
-        Box(Modifier.size(36.dp).clip(CircleShape).background(Color(color)))
+        Box(
+            Modifier.size(36.dp)
+                .clip(CircleShape)
+                .background(swatch)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+        )
         Column(Modifier.weight(1f).padding(start = 14.dp), horizontalAlignment = Alignment.Start) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(
@@ -742,7 +987,7 @@ private fun SaveLookDialog(count: Int, onDismiss: () -> Unit, onSave: (String) -
     var name by rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.BookmarkAdd, null) },
+        icon = { Icon(Icons.Rounded.BookmarkAdd, null) },
         title = { Text(stringResource(R.string.save_preset)) },
         text = {
             if (count >= 20) Text(stringResource(R.string.preset_limit))
@@ -751,11 +996,13 @@ private fun SaveLookDialog(count: Int, onDismiss: () -> Unit, onSave: (String) -
                     value = name,
                     onValueChange = { name = it.take(40) },
                     singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
                     label = { Text(stringResource(R.string.preset_name)) },
                 )
         },
         confirmButton = {
-            TextButton(
+            Button(
+                shapes = ButtonDefaults.shapes(),
                 onClick = { onSave(name.trim()) },
                 enabled = name.isNotBlank() && count < 20,
             ) {
@@ -767,6 +1014,15 @@ private fun SaveLookDialog(count: Int, onDismiss: () -> Unit, onSave: (String) -
         },
     )
 }
+
+private val PaletteChromaNames =
+    listOf(
+        R.string.primary_chroma,
+        R.string.secondary_chroma,
+        R.string.tertiary_chroma,
+        R.string.neutral_chroma,
+        R.string.neutral_variant_chroma,
+    )
 
 private val styles =
     listOf(

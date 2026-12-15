@@ -12,15 +12,23 @@
 package org.lunaris.monet
 
 import android.graphics.Color as AndroidColor
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -53,51 +61,93 @@ import kotlin.math.roundToInt
 private val HueSpectrum =
     listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)
 
+private val RgbLabels = listOf(R.string.red_channel, R.string.green_channel, R.string.blue_channel)
+
 @Composable
 internal fun PickerColorPreview(original: Int, selected: Int) {
+    val motion = MaterialTheme.motionScheme
+    val originalColor = Color(original or 0xff000000.toInt())
+    val originalContent = if (originalColor.luminance() > 0.179f) Color.Black else Color.White
+    val targetSelected = Color(selected or 0xff000000.toInt())
+    val selectedColor by
+        animateColorAsState(
+            targetSelected,
+            motion.fastEffectsSpec(),
+            label = "picker swatch",
+        )
+    val selectedContent by
+        animateColorAsState(
+            if (targetSelected.luminance() > 0.179f) Color.Black else Color.White,
+            motion.fastEffectsSpec(),
+            label = "picker swatch content",
+        )
     Row(
         Modifier.fillMaxWidth().height(IntrinsicSize.Min),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        listOf(R.string.original_color to original, R.string.new_color to selected)
-            .forEachIndexed { index, (label, argb) ->
-                val color = Color(argb or 0xff000000.toInt())
-                Surface(
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    shape =
-                        if (index == 0)
-                            RoundedCornerShape(
-                                topStart = 24.dp,
-                                topEnd = 8.dp,
-                                bottomStart = 24.dp,
-                                bottomEnd = 8.dp,
-                            )
-                        else
-                            RoundedCornerShape(
-                                topStart = 8.dp,
-                                topEnd = 24.dp,
-                                bottomStart = 8.dp,
-                                bottomEnd = 24.dp,
-                            ),
-                    color = color,
-                    contentColor = if (color.luminance() > 0.179f) Color.Black else Color.White,
-                ) {
-                    Column(
-                        Modifier.heightIn(min = 76.dp)
-                            .padding(14.dp)
-                            .semantics(mergeDescendants = true) {
-                                if (index == 1) liveRegion = LiveRegionMode.Polite
-                            },
-                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                    ) {
-                        Text(stringResource(label), style = MaterialTheme.typography.labelMedium)
-                        Text(
-                            String.format(Locale.ROOT, "#%06X", argb and 0xffffff),
-                            style = MaterialTheme.typography.titleMediumEmphasized,
-                        )
-                    }
-                }
-            }
+        PickerSwatchTile(
+            label = stringResource(R.string.original_color),
+            argb = original,
+            color = originalColor,
+            contentColor = originalContent,
+            shape =
+                RoundedCornerShape(
+                    topStart = 24.dp,
+                    topEnd = 8.dp,
+                    bottomStart = 24.dp,
+                    bottomEnd = 8.dp,
+                ),
+            announce = false,
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+        )
+        PickerSwatchTile(
+            label = stringResource(R.string.new_color),
+            argb = selected,
+            color = selectedColor,
+            contentColor = selectedContent,
+            shape =
+                RoundedCornerShape(
+                    topStart = 8.dp,
+                    topEnd = 24.dp,
+                    bottomStart = 8.dp,
+                    bottomEnd = 24.dp,
+                ),
+            announce = true,
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+        )
+    }
+}
+
+@Composable
+private fun PickerSwatchTile(
+    label: String,
+    argb: Int,
+    color: Color,
+    contentColor: Color,
+    shape: RoundedCornerShape,
+    announce: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = shape,
+        color = color,
+        contentColor = contentColor,
+    ) {
+        Column(
+            Modifier.heightIn(min = 76.dp)
+                .padding(14.dp)
+                .semantics(mergeDescendants = true) {
+                    if (announce) liveRegion = LiveRegionMode.Polite
+                },
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+        ) {
+            Text(label, style = MaterialTheme.typography.labelMedium)
+            Text(
+                String.format(Locale.ROOT, "#%06X", argb and 0xffffff),
+                style = MaterialTheme.typography.titleMediumEmphasized,
+            )
+        }
     }
 }
 
@@ -118,7 +168,9 @@ internal fun AdvancedColorPicker(hsv: FloatArray, onChange: (FloatArray) -> Unit
             range = 0f..360f,
             valueLabel = stringResource(R.string.degree_value, hsv[0].roundToInt()),
             colors = HueSpectrum,
-        ) { onChange(hsv.copyOf().also { channels -> channels[0] = it }) }
+        ) {
+            onChange(hsv.copyOf().also { channels -> channels[0] = it })
+        }
     }
 }
 
@@ -131,78 +183,98 @@ internal fun PickerChannelControls(
     onHsvChange: (FloatArray) -> Unit,
     onColorChange: (Int) -> Unit,
 ) {
+    val motion = MaterialTheme.motionScheme
+    val reduced = isReducedMotion()
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.fillMaxWidth()
+                .animateContentSize(if (reduced) snap() else motion.defaultSpatialSpec())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
                 stringResource(R.string.fine_tune_color),
                 style = MaterialTheme.typography.titleSmallEmphasized,
             )
-            FlowRow(
-                Modifier.selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                MonetFilterChip(
-                    selected = !rgbMode,
-                    onClick = { onModeChange(false) },
-                    label = { Text(stringResource(R.string.color_mode_hsv)) },
-                )
-                MonetFilterChip(
-                    selected = rgbMode,
-                    onClick = { onModeChange(true) },
-                    label = { Text(stringResource(R.string.color_mode_rgb)) },
-                )
-            }
-            if (rgbMode) {
-                val channels =
-                    intArrayOf(
-                        AndroidColor.red(color),
-                        AndroidColor.green(color),
-                        AndroidColor.blue(color),
-                    )
-                val labels = listOf(R.string.red_channel, R.string.green_channel, R.string.blue_channel)
-                channels.forEachIndexed { index, channel ->
-                    fun colorAt(value: Int): Int {
-                        val next = channels.copyOf().also { it[index] = value }
-                        return AndroidColor.rgb(next[0], next[1], next[2])
+            MonetSegmentedToggle(
+                options =
+                    listOf(
+                        stringResource(R.string.color_mode_hsv),
+                        stringResource(R.string.color_mode_rgb),
+                    ),
+                selectedIndex = if (rgbMode) 1 else 0,
+                onSelect = { onModeChange(it == 1) },
+            )
+            AnimatedContent(
+                targetState = rgbMode,
+                transitionSpec = {
+                    if (reduced) fadeIn(snap()) togetherWith fadeOut(snap())
+                    else
+                        fadeIn(motion.fastEffectsSpec()) togetherWith
+                            fadeOut(motion.fastEffectsSpec())
+                },
+                label = "channel mode",
+            ) { isRgb ->
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (isRgb) {
+                        val channels =
+                            intArrayOf(
+                                AndroidColor.red(color),
+                                AndroidColor.green(color),
+                                AndroidColor.blue(color),
+                            )
+                        channels.forEachIndexed { index, channel ->
+                            fun colorAt(value: Int): Int {
+                                val next = channels.copyOf().also { it[index] = value }
+                                return AndroidColor.rgb(next[0], next[1], next[2])
+                            }
+                            PickerChannelSlider(
+                                title = stringResource(RgbLabels[index]),
+                                value = channel.toFloat(),
+                                range = 0f..255f,
+                                valueLabel = stringResource(R.string.tone_value, channel),
+                                colors = listOf(Color(colorAt(0)), Color(colorAt(255))),
+                                steps = 254,
+                            ) {
+                                onColorChange(colorAt(it.roundToInt()))
+                            }
+                        }
+                    } else {
+                        PickerChannelSlider(
+                            title = stringResource(R.string.saturation),
+                            value = hsv[1] * 100f,
+                            range = 0f..100f,
+                            valueLabel =
+                                stringResource(R.string.percent_value, (hsv[1] * 100f).roundToInt()),
+                            colors =
+                                listOf(
+                                    Color(AndroidColor.HSVToColor(floatArrayOf(hsv[0], 0f, hsv[2]))),
+                                    Color(AndroidColor.HSVToColor(floatArrayOf(hsv[0], 1f, hsv[2]))),
+                                ),
+                        ) {
+                            onHsvChange(hsv.copyOf().also { channels -> channels[1] = it / 100f })
+                        }
+                        PickerChannelSlider(
+                            title = stringResource(R.string.brightness),
+                            value = hsv[2] * 100f,
+                            range = 0f..100f,
+                            valueLabel =
+                                stringResource(R.string.percent_value, (hsv[2] * 100f).roundToInt()),
+                            colors =
+                                listOf(
+                                    Color.Black,
+                                    Color(
+                                        AndroidColor.HSVToColor(floatArrayOf(hsv[0], hsv[1], 1f))
+                                    ),
+                                ),
+                        ) {
+                            onHsvChange(hsv.copyOf().also { channels -> channels[2] = it / 100f })
+                        }
                     }
-                    PickerChannelSlider(
-                        title = stringResource(labels[index]),
-                        value = channel.toFloat(),
-                        range = 0f..255f,
-                        valueLabel = stringResource(R.string.tone_value, channel),
-                        colors = listOf(Color(colorAt(0)), Color(colorAt(255))),
-                        steps = 254,
-                    ) { onColorChange(colorAt(it.roundToInt())) }
                 }
-            } else {
-                PickerChannelSlider(
-                    title = stringResource(R.string.saturation),
-                    value = hsv[1] * 100f,
-                    range = 0f..100f,
-                    valueLabel = stringResource(R.string.percent_value, (hsv[1] * 100f).roundToInt()),
-                    colors =
-                        listOf(
-                            Color(AndroidColor.HSVToColor(floatArrayOf(hsv[0], 0f, hsv[2]))),
-                            Color(AndroidColor.HSVToColor(floatArrayOf(hsv[0], 1f, hsv[2]))),
-                        ),
-                ) { onHsvChange(hsv.copyOf().also { channels -> channels[1] = it / 100f }) }
-                PickerChannelSlider(
-                    title = stringResource(R.string.brightness),
-                    value = hsv[2] * 100f,
-                    range = 0f..100f,
-                    valueLabel = stringResource(R.string.percent_value, (hsv[2] * 100f).roundToInt()),
-                    colors =
-                        listOf(
-                            Color.Black,
-                            Color(AndroidColor.HSVToColor(floatArrayOf(hsv[0], hsv[1], 1f))),
-                        ),
-                ) { onHsvChange(hsv.copyOf().also { channels -> channels[2] = it / 100f }) }
             }
         }
     }
@@ -212,11 +284,12 @@ internal fun PickerChannelControls(
 private fun PickerColorField(hsv: FloatArray, onChange: (Float, Float) -> Unit) {
     val currentOnChange by rememberUpdatedState(onChange)
     val haptic = LocalHapticFeedback.current
+    val reduced = isReducedMotion()
     var dragging by remember { mutableStateOf(false) }
     val handleRadius by
         animateDpAsState(
             if (dragging) 14.dp else 10.dp,
-            MaterialTheme.motionScheme.fastSpatialSpec(),
+            if (reduced) snap() else MaterialTheme.motionScheme.fastSpatialSpec(),
             label = "color handle size",
         )
     val description = stringResource(R.string.color_field)
@@ -266,8 +339,9 @@ private fun PickerColorField(hsv: FloatArray, onChange: (Float, Float) -> Unit) 
                         currentOnChange(
                             ((point.x - inset) / (size.width - 2f * inset).coerceAtLeast(1f))
                                 .coerceIn(0f, 1f),
-                            1f - ((point.y - inset) / (size.height - 2f * inset).coerceAtLeast(1f))
-                                .coerceIn(0f, 1f),
+                            1f -
+                                ((point.y - inset) / (size.height - 2f * inset).coerceAtLeast(1f))
+                                    .coerceIn(0f, 1f),
                         )
                     }
                 }
@@ -327,7 +401,33 @@ private fun PickerChannelSlider(
     onChange: (Float) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val dragged by interaction.collectIsDraggedAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val active = dragged || pressed
     val haptic = LocalHapticFeedback.current
+    val motion = MaterialTheme.motionScheme
+    val reduced = isReducedMotion()
+    val outlineVariant = MaterialTheme.colorScheme.outlineVariant
+    val badgeCorner by
+        animateDpAsState(
+            if (active) 12.dp else 20.dp,
+            if (reduced) snap() else motion.fastSpatialSpec(),
+            label = "channel badge shape",
+        )
+    val badgeContainer by
+        animateColorAsState(
+            if (active) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.secondaryContainer,
+            motion.fastEffectsSpec(),
+            label = "channel badge container",
+        )
+    val badgeContent by
+        animateColorAsState(
+            if (active) MaterialTheme.colorScheme.onPrimary
+            else MaterialTheme.colorScheme.onSecondaryContainer,
+            motion.fastEffectsSpec(),
+            label = "channel badge content",
+        )
     Column {
         Row(
             Modifier.fillMaxWidth(),
@@ -336,9 +436,9 @@ private fun PickerChannelSlider(
         ) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                shape = RoundedCornerShape(badgeCorner),
+                color = badgeContainer,
+                contentColor = badgeContent,
             ) {
                 Text(
                     valueLabel,
@@ -374,12 +474,19 @@ private fun PickerChannelSlider(
             },
             track = {
                 Canvas(Modifier.fillMaxWidth().height(24.dp)) {
+                    val cornerRadius = CornerRadius(size.height / 2f)
                     drawRoundRect(
                         brush =
                             Brush.horizontalGradient(
-                                if (layoutDirection == LayoutDirection.Rtl) colors.reversed() else colors
+                                if (layoutDirection == LayoutDirection.Rtl) colors.reversed()
+                                else colors
                             ),
-                        cornerRadius = CornerRadius(size.height / 2f),
+                        cornerRadius = cornerRadius,
+                    )
+                    drawRoundRect(
+                        color = outlineVariant.copy(alpha = 0.6f),
+                        cornerRadius = cornerRadius,
+                        style = Stroke(1.dp.toPx()),
                     )
                 }
             },
